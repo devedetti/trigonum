@@ -35,6 +35,14 @@ pub struct TabState {
     stale: bool,
 }
 
+impl TabState {
+    fn cancel_reload(&mut self) {
+        if let Some(id) = self.reload_source.take() {
+            id.remove();
+        }
+    }
+}
+
 pub struct Tab {
     viewer: Weak<Viewer>,
     pub page: gtk::Stack,
@@ -138,9 +146,7 @@ impl Tab {
         if let Some(m) = st.monitor.take() {
             m.cancel();
         }
-        if let Some(id) = st.reload_source.take() {
-            id.remove();
-        }
+        st.cancel_reload();
     }
 
     pub fn activated(self: &Rc<Self>) {
@@ -305,9 +311,7 @@ impl Tab {
 
     fn schedule_reload(self: &Rc<Self>) {
         let mut st = self.state.borrow_mut();
-        if let Some(id) = st.reload_source.take() {
-            id.remove();
-        }
+        st.cancel_reload();
         let w = Rc::downgrade(self);
         st.reload_source = Some(glib::timeout_add_local_once(Duration::from_millis(250), move || {
             with(&w, |t| {
@@ -335,9 +339,7 @@ impl Tab {
             let mut st = self.state.borrow_mut();
             st.loaded = true;
             st.stale = false;
-            if let Some(id) = st.reload_source.take() {
-                id.remove();
-            }
+            st.cancel_reload();
             st.generation += 1;
             (st.file.clone(), st.name.clone(), st.generation)
         };
