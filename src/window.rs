@@ -355,6 +355,12 @@ impl Viewer {
         self.window.lookup_action(name).and_downcast::<gio::SimpleAction>()
     }
 
+    fn set_wire_state(&self, on: bool) {
+        if let Some(a) = self.action("wireframe") {
+            a.set_state(&on.to_variant());
+        }
+    }
+
     fn setup_drop(self: &Rc<Self>, target_widget: &impl IsA<gtk::Widget>) {
         let target = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
         let w = Rc::downgrade(self);
@@ -455,15 +461,12 @@ impl Viewer {
                 a.set_enabled(tab.is_some());
             }
         }
-        let wire = self.action("wireframe");
         let Some(tab) = tab else {
             self.outer.set_visible_child_name("empty");
             self.window.set_title(Some("Trigonum"));
             self.status.set_text(&gettext("Ready"));
             self.show_info(None);
-            if let Some(a) = wire {
-                a.set_state(&false.to_variant());
-            }
+            self.set_wire_state(false);
             return;
         };
         self.outer.set_visible_child_name("tabs");
@@ -473,9 +476,7 @@ impl Viewer {
             self.window.set_title(Some(&fill(gettext("{name} — Trigonum"), &[("name", &st.name)])));
             self.status.set_text(&st.status);
             self.show_info(st.info.as_ref());
-            if let Some(a) = wire {
-                a.set_state(&st.wire.to_variant());
-            }
+            self.set_wire_state(st.wire);
         }
         tab.activated();
     }
