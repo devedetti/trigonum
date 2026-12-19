@@ -257,36 +257,32 @@ impl Viewer {
 
     fn setup_actions(self: &Rc<Self>) {
         let win = &self.window;
-        let simple = |name: &str, f: fn(&Rc<Viewer>)| {
+        let w = Rc::downgrade(self);
+        fn register(win: &gtk::ApplicationWindow, w: &Weak<Viewer>, name: &str, f: impl Fn(&Rc<Viewer>) + 'static) {
             let a = gio::SimpleAction::new(name, None);
-            let w = Rc::downgrade(self);
+            let w = w.clone();
             a.connect_activate(move |_, _| with(&w, |v| f(&v)));
             win.add_action(&a);
+        }
+        let on_tab = |name: &str, f: fn(&Rc<Viewer>, &Rc<Tab>)| {
+            register(win, &w, name, move |v| {
+                if let Some(t) = v.current_tab() {
+                    f(v, &t);
+                }
+            });
         };
-        simple("open", |v| v.choose_files());
-        simple("reload", |v| {
-            if let Some(t) = v.current_tab() {
-                t.reload();
-            }
-        });
-        simple("fit", |v| {
-            if let Some(t) = v.current_tab() {
-                t.fit();
-            }
-        });
-        simple("close-tab", |v| {
-            if let Some(t) = v.current_tab() {
-                v.close_tab(&t);
-            }
-        });
-        simple("next-tab", |v| v.cycle_tab(1));
-        simple("prev-tab", |v| v.cycle_tab(-1));
+        register(win, &w, "open", |v| v.choose_files());
+        on_tab("reload", |_, t| t.reload());
+        on_tab("fit", |_, t| t.fit());
+        on_tab("close-tab", |v, t| v.close_tab(t));
+        register(win, &w, "next-tab", |v| v.cycle_tab(1));
+        register(win, &w, "prev-tab", |v| v.cycle_tab(-1));
 
         let goto = gio::SimpleAction::new("goto-tab", Some(glib::VariantTy::INT32));
-        let w = Rc::downgrade(self);
+        let wg = w.clone();
         goto.connect_activate(move |_, param| {
             let Some(n) = param.and_then(|p| p.get::<i32>()) else { return };
-            with(&w, |v| {
+            with(&wg, |v| {
                 let pages = v.notebook.n_pages();
                 if pages > 0 {
                     let idx = if n < 0 { pages - 1 } else { n as u32 };
@@ -297,7 +293,7 @@ impl Viewer {
             })
         });
         win.add_action(&goto);
-        simple("controls", |v| {
+        register(win, &w, "controls", |v| {
             gtk::AlertDialog::builder()
                 .message(gettext("Mouse Controls"))
                 .detail(gettext(
@@ -306,7 +302,7 @@ impl Viewer {
                 .build()
                 .show(Some(&v.window));
         });
-        simple("about", |v| {
+        register(win, &w, "about", |v| {
             // TRANSLATORS: replace with your name(s), one per line, e.g. "Jane Doe <jane@example.com>".
             let credits = gettext("translator-credits");
             let comments = format!(
