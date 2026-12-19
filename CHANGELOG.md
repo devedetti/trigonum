@@ -6,6 +6,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Unreleased]
+### Arreglado
+- Apertura y renderizado de modelos en macOS: libepoxy no tiene proveedor GL en ese
+  sistema (solo GLX/EGL/WGL), así que las funciones GL se resuelven del framework OpenGL
+  que ya enlaza el backend macOS de GTK. En Linux se sigue usando libepoxy como antes.
 
 ## [0.2.0] - 2026-11-21
 
