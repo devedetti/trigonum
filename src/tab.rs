@@ -51,6 +51,12 @@ pub struct Tab {
     pub state: RefCell<TabState>,
 }
 
+/// Estado del gesto de arrastre: última posición recibida y si este drag hace pan.
+struct DragState {
+    last: Cell<(f64, f64)>,
+    panning: Cell<bool>,
+}
+
 impl Tab {
     pub fn new(viewer: &Rc<Viewer>, file: gio::File) -> Rc<Self> {
         let name = file
@@ -248,23 +254,20 @@ impl Tab {
     fn setup_input(self: &Rc<Self>) {
         let drag = gtk::GestureDrag::new();
         drag.set_button(0);
-        let last = Rc::new(Cell::new((0.0f64, 0.0f64)));
-        let panning = Rc::new(Cell::new(false));
-        {
-            let (last, panning) = (last.clone(), panning.clone());
-            drag.connect_drag_begin(move |g, _, _| {
-                last.set((0.0, 0.0));
-                let shift = g.current_event_state().contains(gdk::ModifierType::SHIFT_MASK);
-                panning.set(g.current_button() != 1 || shift);
-            });
-        }
+        let drag_state = Rc::new(DragState { last: Cell::new((0.0, 0.0)), panning: Cell::new(false) });
+        let ds = drag_state.clone();
+        drag.connect_drag_begin(move |g, _, _| {
+            ds.last.set((0.0, 0.0));
+            let shift = g.current_event_state().contains(gdk::ModifierType::SHIFT_MASK);
+            ds.panning.set(g.current_button() != 1 || shift);
+        });
         let w = Rc::downgrade(self);
         drag.connect_drag_update(move |_, ox, oy| {
             with(&w, |t| {
-                let (lx, ly) = last.replace((ox, oy));
+                let (lx, ly) = drag_state.last.replace((ox, oy));
                 let (dx, dy) = ((ox - lx) as f32, (oy - ly) as f32);
                 let mut st = t.state.borrow_mut();
-                if panning.get() {
+                if drag_state.panning.get() {
                     st.camera.pan(dx, dy, t.area.height() as f32);
                 } else {
                     st.camera.orbit(dx, dy);
