@@ -100,6 +100,24 @@ fn tool_button(icon: Option<&str>, label: &str, tip: &str, action: &str, toggle:
     b.upcast()
 }
 
+fn info_heading(grid: &gtk::Grid, row: &mut i32, text: &str) {
+    let l = gtk::Label::builder().label(text).xalign(0.0).margin_top(if *row == 0 { 0 } else { 8 }).build();
+    l.add_css_class("heading");
+    grid.attach(&l, 0, *row, 2, 1);
+    *row += 1;
+}
+
+fn info_field(grid: &gtk::Grid, row: &mut i32, name: &str) -> gtk::Label {
+    let n = gtk::Label::builder().label(name).xalign(0.0).build();
+    n.add_css_class("dim-label");
+    let v = gtk::Label::builder().label("—").xalign(1.0).hexpand(true).selectable(true).build();
+    v.add_css_class("numeric");
+    grid.attach(&n, 0, *row, 1, 1);
+    grid.attach(&v, 1, *row, 1, 1);
+    *row += 1;
+    v
+}
+
 impl Viewer {
     pub fn get_or_create(app: &gtk::Application) -> Rc<Self> {
         VIEWER.with(|cell| {
@@ -133,7 +151,7 @@ impl Viewer {
         .save();
     }
 
-    fn build(app: &gtk::Application) -> Rc<Self> {
+    fn build_toolbar() -> gtk::Box {
         let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
         toolbar.add_css_class("toolbar");
         let tb = |icon, label: String, tip: String, action, toggle| {
@@ -145,6 +163,39 @@ impl Viewer {
         tb(Some("zoom-fit-best"), gettext("Fit"), gettext("Fit the model in view (F)"), "win.fit", false);
         tb(None, gettext("Wireframe"), gettext("Show mesh edges (W)"), "win.wireframe", true);
         tb(Some("dialog-information"), gettext("Information"), gettext("Show model information (I)"), "win.info", true);
+        toolbar
+    }
+
+    fn build_info_panel(visible: bool) -> (gtk::ScrolledWindow, InfoLabels) {
+        let grid = gtk::Grid::builder()
+            .row_spacing(6)
+            .column_spacing(12)
+            .margin_top(12)
+            .margin_bottom(12)
+            .margin_start(12)
+            .margin_end(12)
+            .build();
+        let mut row = 0;
+        info_heading(&grid, &mut row, &gettext("Model"));
+        let triangles = info_field(&grid, &mut row, &gettext("Triangles"));
+        let volume = info_field(&grid, &mut row, &gettext("Volume"));
+        let area = info_field(&grid, &mut row, &gettext("Surface area"));
+        info_heading(&grid, &mut row, &gettext("Dimensions (mm)"));
+        let x = info_field(&grid, &mut row, &gettext("Width (X)"));
+        let y = info_field(&grid, &mut row, &gettext("Depth (Y)"));
+        let z = info_field(&grid, &mut row, &gettext("Height (Z)"));
+        let info = InfoLabels { triangles, x, y, z, volume, area };
+        let panel = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .child(&grid)
+            .width_request(230)
+            .visible(visible)
+            .build();
+        (panel, info)
+    }
+
+    fn build(app: &gtk::Application) -> Rc<Self> {
+        let toolbar = Self::build_toolbar();
 
         let empty = gtk::Label::new(Some(&gettext(
             "No model open.\n\nUse File → Open (Ctrl+O) or drop an STL file on this window.",
@@ -158,46 +209,8 @@ impl Viewer {
         outer.add_named(&empty, Some("empty"));
         outer.add_named(&notebook, Some("tabs"));
 
-        let grid = gtk::Grid::builder()
-            .row_spacing(6)
-            .column_spacing(12)
-            .margin_top(12)
-            .margin_bottom(12)
-            .margin_start(12)
-            .margin_end(12)
-            .build();
-        let heading = |grid: &gtk::Grid, row: i32, text: &str| {
-            let l = gtk::Label::builder().label(text).xalign(0.0).margin_top(if row == 0 { 0 } else { 8 }).build();
-            l.add_css_class("heading");
-            grid.attach(&l, 0, row, 2, 1);
-            row + 1
-        };
-        let field = |grid: &gtk::Grid, row: i32, name: &str| {
-            let n = gtk::Label::builder().label(name).xalign(0.0).build();
-            n.add_css_class("dim-label");
-            let v = gtk::Label::builder().label("—").xalign(1.0).hexpand(true).selectable(true).build();
-            v.add_css_class("numeric");
-            grid.attach(&n, 0, row, 1, 1);
-            grid.attach(&v, 1, row, 1, 1);
-            v
-        };
-        let r = heading(&grid, 0, &gettext("Model"));
-        let triangles = field(&grid, r, &gettext("Triangles"));
-        let volume = field(&grid, r + 1, &gettext("Volume"));
-        let area_l = field(&grid, r + 2, &gettext("Surface area"));
-        let r = heading(&grid, r + 3, &gettext("Dimensions (mm)"));
-        let x = field(&grid, r, &gettext("Width (X)"));
-        let y = field(&grid, r + 1, &gettext("Depth (Y)"));
-        let z = field(&grid, r + 2, &gettext("Height (Z)"));
-        let info = InfoLabels { triangles, x, y, z, volume, area: area_l };
-
         let saved = WindowState::load();
-        let panel = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .child(&grid)
-            .width_request(230)
-            .visible(saved.info_panel)
-            .build();
+        let (panel, info) = Self::build_info_panel(saved.info_panel);
 
         let paned = gtk::Paned::new(gtk::Orientation::Horizontal);
         paned.set_start_child(Some(&outer));
@@ -257,36 +270,32 @@ impl Viewer {
 
     fn setup_actions(self: &Rc<Self>) {
         let win = &self.window;
-        let simple = |name: &str, f: fn(&Rc<Viewer>)| {
+        let w = Rc::downgrade(self);
+        fn register(win: &gtk::ApplicationWindow, w: &Weak<Viewer>, name: &str, f: impl Fn(&Rc<Viewer>) + 'static) {
             let a = gio::SimpleAction::new(name, None);
-            let w = Rc::downgrade(self);
+            let w = w.clone();
             a.connect_activate(move |_, _| with(&w, |v| f(&v)));
             win.add_action(&a);
+        }
+        let on_tab = |name: &str, f: fn(&Rc<Viewer>, &Rc<Tab>)| {
+            register(win, &w, name, move |v| {
+                if let Some(t) = v.current_tab() {
+                    f(v, &t);
+                }
+            });
         };
-        simple("open", |v| v.choose_files());
-        simple("reload", |v| {
-            if let Some(t) = v.current_tab() {
-                t.reload();
-            }
-        });
-        simple("fit", |v| {
-            if let Some(t) = v.current_tab() {
-                t.fit();
-            }
-        });
-        simple("close-tab", |v| {
-            if let Some(t) = v.current_tab() {
-                v.close_tab(&t);
-            }
-        });
-        simple("next-tab", |v| v.cycle_tab(1));
-        simple("prev-tab", |v| v.cycle_tab(-1));
+        register(win, &w, "open", |v| v.choose_files());
+        on_tab("reload", |_, t| t.reload());
+        on_tab("fit", |_, t| t.fit());
+        on_tab("close-tab", |v, t| v.close_tab(t));
+        register(win, &w, "next-tab", |v| v.cycle_tab(1));
+        register(win, &w, "prev-tab", |v| v.cycle_tab(-1));
 
         let goto = gio::SimpleAction::new("goto-tab", Some(glib::VariantTy::INT32));
-        let w = Rc::downgrade(self);
+        let wg = w.clone();
         goto.connect_activate(move |_, param| {
             let Some(n) = param.and_then(|p| p.get::<i32>()) else { return };
-            with(&w, |v| {
+            with(&wg, |v| {
                 let pages = v.notebook.n_pages();
                 if pages > 0 {
                     let idx = if n < 0 { pages - 1 } else { n as u32 };
@@ -297,7 +306,7 @@ impl Viewer {
             })
         });
         win.add_action(&goto);
-        simple("controls", |v| {
+        register(win, &w, "controls", |v| {
             gtk::AlertDialog::builder()
                 .message(gettext("Mouse Controls"))
                 .detail(gettext(
@@ -306,7 +315,7 @@ impl Viewer {
                 .build()
                 .show(Some(&v.window));
         });
-        simple("about", |v| {
+        register(win, &w, "about", |v| {
             // TRANSLATORS: replace with your name(s), one per line, e.g. "Jane Doe <jane@example.com>".
             let credits = gettext("translator-credits");
             let comments = format!(
@@ -357,6 +366,12 @@ impl Viewer {
 
     fn action(&self, name: &str) -> Option<gio::SimpleAction> {
         self.window.lookup_action(name).and_downcast::<gio::SimpleAction>()
+    }
+
+    fn set_wire_state(&self, on: bool) {
+        if let Some(a) = self.action("wireframe") {
+            a.set_state(&on.to_variant());
+        }
     }
 
     fn setup_drop(self: &Rc<Self>, target_widget: &impl IsA<gtk::Widget>) {
@@ -459,15 +474,12 @@ impl Viewer {
                 a.set_enabled(tab.is_some());
             }
         }
-        let wire = self.action("wireframe");
         let Some(tab) = tab else {
             self.outer.set_visible_child_name("empty");
             self.window.set_title(Some("Trigonum"));
             self.status.set_text(&gettext("Ready"));
             self.show_info(None);
-            if let Some(a) = wire {
-                a.set_state(&false.to_variant());
-            }
+            self.set_wire_state(false);
             return;
         };
         self.outer.set_visible_child_name("tabs");
@@ -477,9 +489,7 @@ impl Viewer {
             self.window.set_title(Some(&fill(gettext("{name} — Trigonum"), &[("name", &st.name)])));
             self.status.set_text(&st.status);
             self.show_info(st.info.as_ref());
-            if let Some(a) = wire {
-                a.set_state(&st.wire.to_variant());
-            }
+            self.set_wire_state(st.wire);
         }
         tab.activated();
     }

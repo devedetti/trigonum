@@ -3,7 +3,8 @@
 
 use std::fmt::Display;
 
-pub use gettextrs::{gettext, ngettext, pgettext};
+pub use gettextrs::{gettext, ngettext};
+use gettextrs::pgettext;
 
 /// Reemplaza `{clave}` en una cadena traducida. Con nombres (y no `{}` posicionales)
 /// el traductor puede reordenar las partes de la frase.
@@ -43,6 +44,8 @@ pub fn int(n: usize) -> String {
 pub fn dec(x: f64, places: usize) -> String {
     let s = format!("{:.*}", places, x.abs());
     let (whole, frac) = s.split_once('.').unwrap_or((&s, ""));
+    // El signo solo aparece si queda algún dígito distinto de cero: así -0.001
+    // con 2 decimales sale como "0.00" y no "-0.00".
     let sign = if x < 0.0 && s.chars().any(|c| c.is_ascii_digit() && c != '0') { "-" } else { "" };
     let mut out = format!("{sign}{}", group(whole, &thousands_sep()));
     if !frac.is_empty() {

@@ -35,12 +35,26 @@ pub struct TabState {
     stale: bool,
 }
 
+impl TabState {
+    fn cancel_reload(&mut self) {
+        if let Some(id) = self.reload_source.take() {
+            id.remove();
+        }
+    }
+}
+
 pub struct Tab {
     viewer: Weak<Viewer>,
     pub page: gtk::Stack,
     pub label: gtk::Box,
     area: gtk::GLArea,
     pub state: RefCell<TabState>,
+}
+
+/// Estado del gesto de arrastre: última posición recibida y si este drag hace pan.
+struct DragState {
+    last: Cell<(f64, f64)>,
+    panning: Cell<bool>,
 }
 
 impl Tab {
@@ -133,14 +147,20 @@ impl Tab {
         self.viewer.upgrade().is_some_and(|v| v.is_current(self))
     }
 
+    fn with_viewer_if_current(&self, f: impl FnOnce(&Viewer)) {
+        if let Some(v) = self.viewer.upgrade() {
+            if v.is_current(self) {
+                f(&v);
+            }
+        }
+    }
+
     pub fn shutdown(&self) {
         let mut st = self.state.borrow_mut();
         if let Some(m) = st.monitor.take() {
             m.cancel();
         }
-        if let Some(id) = st.reload_source.take() {
-            id.remove();
-        }
+        st.cancel_reload();
     }
 
     pub fn activated(self: &Rc<Self>) {
@@ -234,23 +254,20 @@ impl Tab {
     fn setup_input(self: &Rc<Self>) {
         let drag = gtk::GestureDrag::new();
         drag.set_button(0);
-        let last = Rc::new(Cell::new((0.0f64, 0.0f64)));
-        let panning = Rc::new(Cell::new(false));
-        {
-            let (last, panning) = (last.clone(), panning.clone());
-            drag.connect_drag_begin(move |g, _, _| {
-                last.set((0.0, 0.0));
-                let shift = g.current_event_state().contains(gdk::ModifierType::SHIFT_MASK);
-                panning.set(g.current_button() != 1 || shift);
-            });
-        }
+        let drag_state = Rc::new(DragState { last: Cell::new((0.0, 0.0)), panning: Cell::new(false) });
+        let ds = drag_state.clone();
+        drag.connect_drag_begin(move |g, _, _| {
+            ds.last.set((0.0, 0.0));
+            let shift = g.current_event_state().contains(gdk::ModifierType::SHIFT_MASK);
+            ds.panning.set(g.current_button() != 1 || shift);
+        });
         let w = Rc::downgrade(self);
         drag.connect_drag_update(move |_, ox, oy| {
             with(&w, |t| {
-                let (lx, ly) = last.replace((ox, oy));
+                let (lx, ly) = drag_state.last.replace((ox, oy));
                 let (dx, dy) = ((ox - lx) as f32, (oy - ly) as f32);
                 let mut st = t.state.borrow_mut();
-                if panning.get() {
+                if drag_state.panning.get() {
                     st.camera.pan(dx, dy, t.area.height() as f32);
                 } else {
                     st.camera.orbit(dx, dy);
@@ -305,9 +322,7 @@ impl Tab {
 
     fn schedule_reload(self: &Rc<Self>) {
         let mut st = self.state.borrow_mut();
-        if let Some(id) = st.reload_source.take() {
-            id.remove();
-        }
+        st.cancel_reload();
         let w = Rc::downgrade(self);
         st.reload_source = Some(glib::timeout_add_local_once(Duration::from_millis(250), move || {
             with(&w, |t| {
@@ -322,11 +337,7 @@ impl Tab {
     }
 
     fn set_status(&self, text: String) {
-        if self.is_current() {
-            if let Some(v) = self.viewer.upgrade() {
-                v.show_status(&text);
-            }
-        }
+        self.with_viewer_if_current(|v| v.show_status(&text));
         self.state.borrow_mut().status = text;
     }
 
@@ -335,9 +346,7 @@ impl Tab {
             let mut st = self.state.borrow_mut();
             st.loaded = true;
             st.stale = false;
-            if let Some(id) = st.reload_source.take() {
-                id.remove();
-            }
+            st.cancel_reload();
             st.generation += 1;
             (st.file.clone(), st.name.clone(), st.generation)
         };
@@ -387,11 +396,7 @@ impl Tab {
             template,
             &[("name", &name), ("triangles", &triangles), ("size", &size), ("ms", &ms)],
         ));
-        if self.is_current() {
-            if let Some(v) = self.viewer.upgrade() {
-                v.show_info(Some(&mesh.info));
-            }
-        }
+        self.with_viewer_if_current(|v| v.show_info(Some(&mesh.info)));
         let mut st = self.state.borrow_mut();
         let bounds = (mesh.info.min, mesh.info.max);
         if fresh || st.bounds.is_none() {
@@ -400,6 +405,8 @@ impl Tab {
         st.bounds = Some(bounds);
         st.info = Some(mesh.info.clone());
         st.pending = Some(mesh);
+        // Mostrar la vista realiza el GLArea, y setup_gl vuelve a pedir prestado
+        // el estado: hay que soltar este borrow antes.
         drop(st);
         self.page.set_visible_child_name("view");
         self.area.queue_render();
