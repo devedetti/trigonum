@@ -3,7 +3,8 @@
 
 use std::fmt::Display;
 
-pub use gettextrs::{gettext, ngettext, pgettext};
+pub use gettextrs::{gettext, ngettext};
+use gettextrs::pgettext;
 
 /// Reemplaza `{clave}` en una cadena traducida. Con nombres (y no `{}` posicionales)
 /// el traductor puede reordenar las partes de la frase.

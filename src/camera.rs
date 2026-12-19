@@ -33,7 +33,7 @@ impl Camera {
         Vec3::new(cp * cy, cp * sy, sp)
     }
 
-    pub fn eye(&self) -> Vec3 {
+    fn eye(&self) -> Vec3 {
         self.target + self.dir() * self.distance
     }
 
