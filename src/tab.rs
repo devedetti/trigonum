@@ -405,6 +405,8 @@ impl Tab {
         st.bounds = Some(bounds);
         st.info = Some(mesh.info.clone());
         st.pending = Some(mesh);
+        // Mostrar la vista realiza el GLArea, y setup_gl vuelve a pedir prestado
+        // el estado: hay que soltar este borrow antes.
         drop(st);
         self.page.set_visible_child_name("view");
         self.area.queue_render();
