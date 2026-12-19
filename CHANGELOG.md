@@ -6,6 +6,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Unreleased]
+### Cambiado
+- Simplificación interna del código de la ventana, las pestañas y el gesto de arrastre:
+  constructores con nombre, helpers para los patrones repetidos y menos duplicación.
+  Sin cambios de comportamiento.
 ### Arreglado
 - Apertura y renderizado de modelos en macOS: libepoxy no tiene proveedor GL en ese
   sistema (solo GLX/EGL/WGL), así que las funciones GL se resuelven del framework OpenGL
