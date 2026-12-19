@@ -6,6 +6,7 @@ use glow::HasContext;
 
 /// GTK ya enlaza libepoxy, que expone cada función GL como una variable puntero
 /// `epoxy_<nombre>` con un resolvedor que funciona tanto con EGL como con GLX.
+#[cfg(not(target_os = "macos"))]
 fn gl_proc(name: &str) -> *const c_void {
     static LIB: OnceLock<Option<libloading::Library>> = OnceLock::new();
     let lib = LIB.get_or_init(|| unsafe { libloading::Library::new("libepoxy.so.0").ok() });
@@ -17,6 +18,22 @@ fn gl_proc(name: &str) -> *const c_void {
                 let var: *const *const c_void = *var;
                 if var.is_null() { std::ptr::null() } else { *var }
             }
+            Err(_) => std::ptr::null(),
+        }
+    }
+}
+
+/// En macOS libepoxy no tiene proveedor GL (solo GLX/EGL/WGL), pero el backend macOS
+/// de GTK enlaza OpenGL.framework directamente: los símbolos ya están en el proceso.
+#[cfg(target_os = "macos")]
+fn gl_proc(name: &str) -> *const c_void {
+    static LIB: OnceLock<Option<libloading::os::unix::Library>> = OnceLock::new();
+    let lib = LIB.get_or_init(|| Some(libloading::os::unix::Library::this()));
+    let Some(lib) = lib else { return std::ptr::null() };
+    let sym = format!("{name}\0");
+    unsafe {
+        match lib.get::<unsafe extern "C" fn()>(sym.as_bytes()) {
+            Ok(f) => *f as *const c_void,
             Err(_) => std::ptr::null(),
         }
     }
