@@ -141,6 +141,14 @@ impl Tab {
         self.viewer.upgrade().is_some_and(|v| v.is_current(self))
     }
 
+    fn with_viewer_if_current(&self, f: impl FnOnce(&Viewer)) {
+        if let Some(v) = self.viewer.upgrade() {
+            if v.is_current(self) {
+                f(&v);
+            }
+        }
+    }
+
     pub fn shutdown(&self) {
         let mut st = self.state.borrow_mut();
         if let Some(m) = st.monitor.take() {
@@ -326,11 +334,7 @@ impl Tab {
     }
 
     fn set_status(&self, text: String) {
-        if self.is_current() {
-            if let Some(v) = self.viewer.upgrade() {
-                v.show_status(&text);
-            }
-        }
+        self.with_viewer_if_current(|v| v.show_status(&text));
         self.state.borrow_mut().status = text;
     }
 
@@ -389,11 +393,7 @@ impl Tab {
             template,
             &[("name", &name), ("triangles", &triangles), ("size", &size), ("ms", &ms)],
         ));
-        if self.is_current() {
-            if let Some(v) = self.viewer.upgrade() {
-                v.show_info(Some(&mesh.info));
-            }
-        }
+        self.with_viewer_if_current(|v| v.show_info(Some(&mesh.info)));
         let mut st = self.state.borrow_mut();
         let bounds = (mesh.info.min, mesh.info.max);
         if fresh || st.bounds.is_none() {
